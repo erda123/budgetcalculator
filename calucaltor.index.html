@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Калькулятор бюджета школьника</title>
+
+  <!-- СТИЛЬ -->
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f5f7fa;
+      margin: 0;
+      padding: 0;
+    }
+    .container {
+      max-width: 1100px;
+      margin: 20px auto;
+      padding: 20px;
+    }
+    h1 {
+      font-size: 22px;
+      margin-bottom: 15px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 15px;
+    }
+    @media (min-width: 800px) {
+      .grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+    .card {
+      background: white;
+      padding: 15px;
+      border-radius: 10px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.08);
+    }
+    input, button {
+      font-size: 14px;
+    }
+    input[type="number"], input[type="text"] {
+      width: 100%;
+      padding: 8px;
+      margin-top: 4px;
+      border: 1px solid #d2dce8;
+      border-radius: 6px;
+    }
+    button {
+      padding: 8px 12px;
+      background: #2a72d4;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button.ghost {
+      background: #e9effa;
+      color: #2a72d4;
+    }
+    .expense-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 13px;
+    }
+    th, td {
+      border-bottom: 1px solid #eee;
+      padding: 6px 4px;
+    }
+    footer {
+      margin-top: 15px;
+      font-size: 13px;
+      color: #666;
+    }
+  </style>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+<div class="container">
+
+  <h1>Калькулятор бюджета школьника</h1>
+
+  <div class="grid">
+
+    <!-- БЮДЖЕТ -->
+    <div class="card">
+      <h2>Бюджет</h2>
+
+      <label>Доход (в месяц, тг)</label>
+      <input id="income" type="number" value="15000">
+
+      <label style="margin-top:10px;">Расходы</label>
+      <div id="expenses"></div>
+
+      <button id="addExpense" style="margin-top:10px;">Добавить расход</button>
+
+      <p style="margin-top:10px;">Всего расходов: <b id="totalExpenses">0</b> тг</p>
+      <p>Остаток: <b id="balance">0</b> тг</p>
+      <p id="advice" style="color:#666;"></p>
+    </div>
+
+    <!-- КРЕДИТ -->
+    <div class="card">
+      <h2>Кредит</h2>
+
+      <label>Сумма кредита (тг)</label>
+      <input id="principal" type="number" value="15000">
+
+      <label>Процентная ставка (%)</label>
+      <input id="rate" type="number" value="12">
+
+      <label>Срок (лет)</label>
+      <input id="years" type="number" value="2">
+
+      <p style="margin-top:10px;">
+        Ежемесячный платёж: <b id="payment">—</b> тг
+      </p>
+
+      <p>
+        Переплата: <b id="overpay">—</b> тг
+      </p>
+    </div>
+
+  </div>
+
+  <!-- ГРАФИК -->
+  <div class="card" style="margin-top:20px;">
+    <h2>График остатка по кредиту</h2>
+    <canvas id="chart" height="100"></canvas>
+  </div>
+
+</div>
+
+<script>
+/* ============================================================
+   ИНПУТЫ — МГНОВЕННОЕ ОБНОВЛЕНИЕ
+   ============================================================ */
+
+function num(n) { return Number(n) || 0 }
+function fmt(n) { return Number(n).toLocaleString('ru-RU') }
+
+const incomeEl = document.getElementById("income")
+const totalExpensesEl = document.getElementById("totalExpenses")
+const balanceEl = document.getElementById("balance")
+const adviceEl = document.getElementById("advice")
+
+const principalEl = document.getElementById("principal")
+const rateEl = document.getElementById("rate")
+const yearsEl = document.getElementById("years")
+const paymentEl = document.getElementById("payment")
+const overpayEl = document.getElementById("overpay")
+
+const expensesEl = document.getElementById("expenses")
+let expenses = [
+  { id: 1, name: "Питание", value: 6000 },
+  { id: 2, name: "Транспорт", value: 2000 }
+]
+
+/* ============================================================
+   РАСХОДЫ — БЕЗ СБРОСА ФОКУСА (КЛЮЧЕВАЯ ЧАСТЬ)
+   ============================================================ */
+
+function renderExpenses() {
+  expensesEl.innerHTML = ""
+
+  expenses.forEach(exp => {
+    const row = document.createElement("div")
+    row.className = "expense-row"
+
+    const name = document.createElement("input")
+    name.type = "text"
+    name.value = exp.name
+    name.oninput = e => { exp.name = e.target.value }
+
+    const val = document.createElement("input")
+    val.type = "number"
+    val.value = exp.value
+    val.oninput = e => {
+      exp.value = num(e.target.value)
+      update()  // мгновенный пересчёт БЕЗ потери фокуса
+    }
+
+    row.appendChild(name)
+    row.appendChild(val)
+    expensesEl.appendChild(row)
+  })
+}
+
+document.getElementById("addExpense").onclick = () => {
+  expenses.push({ id: Date.now(), name: "Новый расход", value: 0 })
+  renderExpenses()
+}
+
+/* ============================================================
+   КРЕДИТ — РАСЧЁТ
+   ============================================================ */
+
+function monthlyPayment(P, rate, years) {
+  let r = rate / 100 / 12
+  let n = years * 12
+  if (r === 0) return P / n
+  return P * r / (1 - Math.pow(1 + r, -n))
+}
+
+function createSchedule(P, rate, years) {
+  let schedule = []
+  let r = rate / 100 / 12
+  let n = years * 12
+  let pay = monthlyPayment(P, rate, years)
+  let bal = P
+
+  for (let i = 1; i <= n; i++) {
+    let interest = bal * r
+    let principal = pay - interest
+    bal -= principal
+    if (bal < 0) bal = 0
+
+    schedule.push({ month: i, balance: bal })
+  }
+  return schedule
+}
+
+/* ============================================================
+   ГРАФИК
+   ============================================================ */
+
+let chart
+function drawChart(data) {
+  const ctx = document.getElementById("chart")
+
+  if (chart) chart.destroy()
+
+  chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: data.map(x => "М" + x.month),
+      datasets: [{
+        label: "Остаток",
+        data: data.map(x => x.balance),
+        borderColor: "#2a72d4",
+        tension: 0.2
+      }]
+    },
+    options: { plugins: { legend: { display: false } } }
+  })
+}
+
+/* ============================================================
+   ГЛАВНОЕ: МГНОВЕННЫЙ АВТОПЕРЕСЧЁТ
+   ============================================================ */
+
+function update() {
+  // БЮДЖЕТ
+  const income = num(incomeEl.value)
+  const totalExp = expenses.reduce((s, x) => s + num(x.value), 0)
+  const bal = income - totalExp
+
+  totalExpensesEl.textContent = fmt(totalExp)
+  balanceEl.textContent = fmt(bal)
+
+  adviceEl.textContent = bal < 0
+    ? "⚠️ Расходы превышают доход!"
+    : "Рекомендуется откладывать 20% от остатка."
+
+  // КРЕДИТ
+  const P = num(principalEl.value)
+  const r = num(rateEl.value)
+  const y = num(yearsEl.value)
+
+  const pay = monthlyPayment(P, r, y)
+  paymentEl.textContent = fmt(Math.round(pay))
+  overpayEl.textContent = fmt(Math.round(pay * 12 * y - P))
+
+  // ПОСТРОИТЬ ГРАФИК
+  drawChart(createSchedule(P, r, y))
+}
+
+/* ============================================================
+   ИНИЦИАЛИЗАЦИЯ
+   ============================================================ */
+
+incomeEl.oninput = update
+principalEl.oninput = update
+rateEl.oninput = update
+yearsEl.oninput = update
+
+renderExpenses()
+update()
+</script>
+
+</body>
+</html>
